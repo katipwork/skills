@@ -11,7 +11,6 @@ Reference implementations in this project:
 - `domains/ordering/` — canonical example with all patterns
 - `domains/inventory/` — cross-domain consumer example
 - `domains/billing/` — minimal domain example
-- `SCAFFOLD.md` — condensed architecture reference
 
 ## Deep Module Invariant (NON-NEGOTIABLE)
 
@@ -45,7 +44,7 @@ NEVER put business logic outside the aggregate. Projections, policies, and HTTP 
 | 10 | `policies.go` | MECHANICAL | Pre-command DB validations + event-driven policies |
 | 11 | `http_handler.go` | MECHANICAL | Gin handlers → ExecuteCommand or QueryHandler |
 | 12 | `cmd/server/main.go` | MECHANICAL | Binary: cli.New() + runServer() |
-| 13 | `migrations/001_create.sql` | MECHANICAL | Schema: events, snapshots, outbox, projections |
+| 13 | `migrations/001_event_store.up.sql`<br>`migrations/002_outbox.up.sql`<br>`migrations/003_projections.up.sql` | MECHANICAL | Schema: events, snapshots, outbox, projections |
 
 ## Workflow
 
@@ -475,18 +474,29 @@ func runServer(ctx context.Context, deps cli.Dependencies) error {
 }
 ```
 
-### Step 11: Migration
+### Step 11: Migrations
 
-File: `domains/<name>/migrations/001_create_<name>.sql`
+Split into separate files (one per concern):
 
+**`domains/<name>/migrations/001_event_store.up.sql`**:
 ```sql
 CREATE TABLE IF NOT EXISTS events (...) -- same schema as other domains
 CREATE TABLE IF NOT EXISTS snapshots (...)
+```
+
+**`domains/<name>/migrations/002_outbox.up.sql`**:
+```sql
 CREATE TABLE IF NOT EXISTS outbox (...)
+```
+
+**`domains/<name>/migrations/003_projections.up.sql`**:
+```sql
 CREATE TABLE IF NOT EXISTS <name>_summaries (...) -- domain-specific projection
 ```
 
-Copy the DDL from `domains/ordering/migrations/` or `domains/inventory/migrations/001_create_inventory.sql`. The events, snapshots, and outbox tables are identical across domains.
+Optionally, `migrations/004_policy_tables.up.sql` for policy-specific tables.
+
+Copy the DDL from `domains/ordering/migrations/` or `domains/inventory/migrations/`. The events, snapshots, and outbox tables are identical across domains.
 
 ### Step 12: Add to Makefile
 
