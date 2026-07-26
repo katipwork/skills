@@ -1,6 +1,6 @@
 {
   "name": "@katipwork/skills",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Curated agent skills with an interactive TUI installer",
   "repository": {
     "type": "git",
