@@ -88,7 +88,7 @@ export async function discoverSkills(): Promise<SkillMeta[]> {
               name: parsed.data.name,
               description: parsed.data.description || '',
               dirPath: fullPath,
-              category: category || basename(dirname(fullPath)),
+              category: category || (dir === skillsRoot ? 'general' : basename(dirname(fullPath))),
             });
           }
         } catch {

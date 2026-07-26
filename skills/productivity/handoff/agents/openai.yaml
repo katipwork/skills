@@ -1,3 +1,0 @@
-interface:
-  display_name: "Handoff"
-  short_description: "Create a structured handoff document for context transfer"
