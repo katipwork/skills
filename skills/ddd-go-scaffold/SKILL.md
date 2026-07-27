@@ -84,12 +84,39 @@ File: `domains/<name>/commands.go`
 ```go
 package <name>
 
+// ── Value objects ──────────────────────────────────────────────
+
+// <Name>ID is a value object — equality by value, immutable.
+// Wrapping the raw string prevents primitive obsession and makes
+// domain intent explicit at the type level.
+type <Name>ID string
+
+func (id <Name>ID) String() string { return string(id) }
+
+// New<Name>ID creates a validated <Name>ID.
+// Called at the boundary (HTTP handler, Kafka consumer) to reject
+// invalid input before it enters the domain.
+// Uses %w so errors.Is(err, ErrEmpty<Name>ID) still matches.
+func New<Name>ID(s string) (<Name>ID, error) {
+	if s == "" {
+		return "", fmt.Errorf("%w: got empty string", ErrEmpty<Name>ID)
+	}
+	return <Name>ID(s), nil
+}
+
+// Add corresponding sentinel error in aggregate.go:
+//   ErrEmpty<Name>ID = &domainerror.Error{Code: "{{NAME}}_ID_EMPTY", Field: "{{name}}_id", Message: "..."}
+
+// ── Command marker ─────────────────────────────────────────────
+
 type Command interface {
     is<Name>Command()
 }
 
+// ── Commands ───────────────────────────────────────────────────
+
 type DoSomething struct {
-    ID   string
+    ID   <Name>ID
     Data string
 }
 func (DoSomething) is<Name>Command() {}
@@ -113,8 +140,8 @@ type Event interface {
 // path exist from day one. If you don't need V2 yet, it's identical
 // to what V1 would have been.
 type SomethingHappenedV2 struct {
-    ID       string `json:"id"`
-    NewField string `json:"new_field"` // V2 addition
+    ID       <Name>ID `json:"id"`
+    NewField string  `json:"new_field"` // V2 addition
 }
 
 func (*SomethingHappenedV2) EventType() string { return "<name>.SomethingHappened" }
@@ -129,7 +156,7 @@ func (e *SomethingHappenedV2) UnmarshalJSON(data []byte) error {
     if err := json.Unmarshal(data, &v1); err != nil {
         return err
     }
-    e.ID = v1.ID
+    e.ID = <Name>ID(v1.ID)
     e.NewField = "" // default for V1→V2
     return nil
 }
@@ -150,24 +177,42 @@ const (
     StateDone
 )
 
+// ── Domain error (shared) ───────────────────────────────────────
+
+// domainerror.Error is defined in pkg/domainerror/ — a single shared
+// struct with Code, Field, Message. Each domain imports it to define
+// its own sentinels. HTTP handlers use errors.As to unwrap it.
+//
+//   import "github.com/company/ddd-monorepo/pkg/domainerror"
+//
+//   var ErrEmpty<Name>ID = &domainerror.Error{
+//       Code: "{{NAME}}_ID_EMPTY", Field: "{{name}}_id",
+//       Message: "<name>: <name> ID must not be empty",
+//   }
+//
+// ── Sentinel errors ─────────────────────────────────────────────
+
 var (
-    ErrAlreadyDone      = errors.New("<name>: already done")
-    ErrInvalidTransition = errors.New("<name>: invalid state transition")
+	ErrAlreadyDone      = &domainerror.Error{Code: "ALREADY_DONE",      Message: "<name>: already done"}
+	ErrInvalidTransition = &domainerror.Error{Code: "INVALID_TRANSITION", Message: "<name>: invalid state transition"}
+
+	// Value object validation errors.
+	ErrEmpty<Name>ID = &domainerror.Error{Code: "{{NAME}}_ID_EMPTY", Field: "{{name}}_id", Message: "<name>: <name> ID must not be empty"}
 )
 
 type <Name> struct {
-    id      string
+    id      <Name>ID
     version int
     state   <Name>State
 }
 
 var _ eventstore.Aggregate = (*<Name>)(nil)
 
-func New<Name>(id string) *<Name> {
+func New<Name>(id <Name>ID) *<Name> {
     return &<Name>{id: id, state: StateDraft}
 }
 
-func (a *<Name>) ID() string      { return a.id }
+func (a *<Name>) ID() string      { return a.id.String() }
 func (a *<Name>) Version() int    { return a.version }
 
 // Handle is the ONLY write entry point. No other public mutators.
@@ -203,14 +248,14 @@ func (a *<Name>) ApplyEvent(e eventstore.Event) error {
 func (a *<Name>) ApplySnapshot(data []byte) error {
     var snap <name>Snapshot
     json.Unmarshal(data, &snap)
-    a.id = snap.ID
+    a.id = <Name>ID(snap.ID)
     a.version = snap.Version
     a.state = snap.State
     return nil
 }
 
 func (a *<Name>) Snapshot() ([]byte, error) {
-    return json.Marshal(<name>Snapshot{ID: a.id, Version: a.version, State: a.state})
+    return json.Marshal(<name>Snapshot{ID: a.id.String(), Version: a.version, State: a.state})
 }
 ```
 
@@ -242,9 +287,9 @@ import (
 )
 
 func TestDoSomething(t *testing.T) {
-    agg := <name>.New<Name>("id-1")
+    agg := <name>.New<Name>(<name>.<Name>ID("id-1"))
 
-    events, err := agg.Handle(<name>.DoSomething{ID: "id-1", Data: "hello"})
+    events, err := agg.Handle(<name>.DoSomething{ID: <name>.<Name>ID("id-1"), Data: "hello"})
     require.NoError(t, err)
     require.Len(t, events, 1)
 
@@ -255,39 +300,39 @@ func TestDoSomething(t *testing.T) {
 }
 
 func TestDoSomething_Idempotent(t *testing.T) {
-    agg := <name>.New<Name>("id-1")
+    agg := <name>.New<Name>(<name>.<Name>ID("id-1"))
 
-    _, err := agg.Handle(<name>.DoSomething{ID: "id-1"})
+    _, err := agg.Handle(<name>.DoSomething{ID: <name>.<Name>ID("id-1")})
     require.NoError(t, err)
-    require.NoError(t, agg.ApplyEvent(&<name>.SomethingHappenedV2{ID: "id-1"}))
+    require.NoError(t, agg.ApplyEvent(&<name>.SomethingHappenedV2{ID: <name>.<Name>ID("id-1")}))
 
-    events, err := agg.Handle(<name>.DoSomething{ID: "id-1"})
+    events, err := agg.Handle(<name>.DoSomething{ID: <name>.<Name>ID("id-1")})
     require.NoError(t, err)
     assert.Empty(t, events)
 }
 
 func TestDoSomething_InvalidTransition(t *testing.T) {
-    agg := <name>.New<Name>("id-1")
-    require.NoError(t, agg.ApplyEvent(&<name>.SomethingHappenedV2{ID: "id-1"}))
+    agg := <name>.New<Name>(<name>.<Name>ID("id-1"))
+    require.NoError(t, agg.ApplyEvent(&<name>.SomethingHappenedV2{ID: <name>.<Name>ID("id-1")}))
 
-    _, err := agg.Handle(<name>.DoSomething{ID: "id-1"})
+    _, err := agg.Handle(<name>.DoSomething{ID: <name>.<Name>ID("id-1")})
     require.Error(t, err)
 }
 
 func TestEventSourcing_RebuildState(t *testing.T) {
-    agg := <name>.New<Name>("id-1")
-    require.NoError(t, agg.ApplyEvent(&<name>.SomethingHappenedV2{ID: "id-1"}))
+    agg := <name>.New<Name>(<name>.<Name>ID("id-1"))
+    require.NoError(t, agg.ApplyEvent(&<name>.SomethingHappenedV2{ID: <name>.<Name>ID("id-1")}))
     assert.Equal(t, 1, agg.Version())
 }
 
 func TestSnapshot_RoundTrip(t *testing.T) {
-    agg := <name>.New<Name>("id-1")
-    require.NoError(t, agg.ApplyEvent(&<name>.SomethingHappenedV2{ID: "id-1"}))
+    agg := <name>.New<Name>(<name>.<Name>ID("id-1"))
+    require.NoError(t, agg.ApplyEvent(&<name>.SomethingHappenedV2{ID: <name>.<Name>ID("id-1")}))
 
     data, err := agg.Snapshot()
     require.NoError(t, err)
 
-    agg2 := <name>.New<Name>("id-1")
+    agg2 := <name>.New<Name>(<name>.<Name>ID("id-1"))
     require.NoError(t, agg2.ApplySnapshot(data))
     assert.Equal(t, 1, agg2.Version())
 
@@ -347,7 +392,7 @@ func (d *Domain) ExecuteCommand(ctx context.Context, cmd Command) ([]eventstore.
 // streamIDer interface: implement on every command and event.
 type streamIDer interface { streamID() string }
 
-func (c DoSomething) streamID() string { return c.ID }
+func (c DoSomething) streamID() string { return c.ID.String() }
 // ... repeat for every command and event
 
 func extractStreamID(cmd Command) string {
@@ -374,7 +419,7 @@ func (p *<Name>Projection) OnSomethingHappened(ctx context.Context, msg messagin
     _, err := p.DB.ExecContext(ctx,
         `INSERT INTO <name>_summaries (id, data, updated_at)
          VALUES ($1, $2, now()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = now()`,
-        e.ID, e.NewField)
+        e.ID.String(), e.NewField)
     return err
 }
 ```
@@ -418,7 +463,7 @@ func (c *KafkaEventConsumer) HandleOtherDomainEvent(ctx context.Context, msg mes
     case "otherdomain.EventName":
         var event struct { ID string `json:"id"` }
         json.Unmarshal(msg.Payload, &event)
-        _, err := c.domain.ExecuteCommand(ctx, DoSomething{ID: event.ID})
+        _, err := c.domain.ExecuteCommand(ctx, DoSomething{ID: <Name>ID(event.ID)})
         return err
     }
     return nil
